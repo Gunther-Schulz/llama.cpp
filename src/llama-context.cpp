@@ -457,6 +457,34 @@ void llama_context::sched_reserve() {
         cparams.auto_fa = false;
     }
 
+    // log selective flash when flash is on: use scheduler assignment (reflects overflow/CPU_Mapped), not model.dev_layer
+    if (cparams.flash_attn) {
+        auto * gf = graph_reserve(1, n_seqs, n_outputs, mctx.get(), true);
+        if (gf) {
+            int n_fa_gpu = 0;
+            int n_fa_cpu = 0;
+            for (int i = 0; i < ggml_graph_n_nodes(gf); i++) {
+                ggml_tensor * n = ggml_graph_node(gf, i);
+                if (n->op != GGML_OP_FLASH_ATTN_EXT) {
+                    continue;
+                }
+                ggml_backend_dev_t dev = ggml_backend_get_device(
+                        ggml_backend_sched_get_tensor_backend(sched.get(), n));
+                if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) {
+                    n_fa_cpu++;
+                } else {
+                    n_fa_gpu++;
+                }
+            }
+            if (n_fa_gpu > 0 && n_fa_cpu > 0) {
+                LLAMA_LOG_INFO("%s: Flash Attention selective: %d layers on GPU (flash), %d on CPU (regular)\n",
+                        __func__, n_fa_gpu, n_fa_cpu);
+            } else if (n_fa_gpu > 0) {
+                LLAMA_LOG_INFO("%s: Flash Attention: all %d layers on GPU (flash)\n", __func__, n_fa_gpu);
+            }
+        }
+    }
+
     // reserve worst-case graph
     int n_splits_pp = -1;
     int n_nodes_pp  = -1;
