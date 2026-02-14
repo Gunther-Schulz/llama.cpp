@@ -844,6 +844,7 @@ llm_graph_context::llm_graph_context(const llm_graph_params & params) :
     rope_type        (hparams.rope_type),
     sched            (params.sched),
     backend_cpu      (params.backend_cpu),
+    use_flash_for_layer(params.use_flash_for_layer),
     cvec             (params.cvec),
     loras            (params.loras),
     mctx             (params.mctx),
@@ -1681,6 +1682,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
          ggml_tensor * sinks,
          ggml_tensor * v_mla,
                float   kq_scale,
+                bool   use_flash,
                  int   il) const {
     const bool v_trans = v->nb[1] > v->nb[2];
 
@@ -1695,7 +1697,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
 
     ggml_tensor * cur;
 
-    if (cparams.flash_attn && kq_b == nullptr) {
+    if (use_flash && kq_b == nullptr) {
         GGML_ASSERT(kq_b == nullptr && "Flash attention does not support KQ bias yet");
 
         if (v_trans) {
@@ -1849,8 +1851,8 @@ ggml_tensor * llm_graph_context::build_attn(
     ggml_build_forward_expand(gf, v_cur);
 
     const bool is_swa = hparams.is_swa(il);
-
-    const auto & kq_mask = is_swa ? inp->get_kq_mask_swa() : inp->get_kq_mask();
+    const bool use_flash = use_flash_for_layer ? use_flash_for_layer(il) : cparams.flash_attn;
+    ggml_tensor * kq_mask = use_flash ? (is_swa ? inp->self_kq_mask_swa_cnv : inp->self_kq_mask_cnv) : (is_swa ? inp->self_kq_mask_swa : inp->self_kq_mask);
 
     // [TAG_NO_CACHE_PAD]
     // TODO: if ubatch.equal_seqs() == true, we can split the three tensors below into ubatch.n_seqs_unq streams
@@ -1861,7 +1863,7 @@ ggml_tensor * llm_graph_context::build_attn(
     ggml_tensor * k = k_cur;
     ggml_tensor * v = v_cur;
 
-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, il);
+    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, use_flash, il);
     cb(cur, "kqv_out", il);
 
     if (wo) {
@@ -1947,13 +1949,14 @@ ggml_tensor * llm_graph_context::build_attn(
         ggml_build_forward_expand(gf, mctx_cur->cpy_v(ctx0, v_cur, v_idxs, il));
     }
 
-    const auto & kq_mask = inp->get_kq_mask();
+    const bool use_flash = use_flash_for_layer ? use_flash_for_layer(il) : cparams.flash_attn;
+    ggml_tensor * kq_mask = use_flash ? inp->self_kq_mask_cnv : inp->self_kq_mask;
 
     ggml_tensor * q = q_cur;
     ggml_tensor * k = mctx_cur->get_k(ctx0, il);
     ggml_tensor * v = mctx_cur->get_v(ctx0, il);
 
-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, il);
+    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, use_flash, il);
     cb(cur, "kqv_out", il);
 
     if (wo) {
@@ -2034,13 +2037,14 @@ ggml_tensor * llm_graph_context::build_attn(
         ggml_build_forward_expand(gf, mctx_cur->cpy_k(ctx0, k_cur, k_idxs, il));
     }
 
-    const auto & kq_mask = inp->get_kq_mask();
+    const bool use_flash = use_flash_for_layer ? use_flash_for_layer(il) : cparams.flash_attn;
+    ggml_tensor * kq_mask = use_flash ? inp->self_kq_mask_cnv : inp->self_kq_mask;
 
     ggml_tensor * q = q_cur;
     ggml_tensor * k = mctx_cur->get_k(ctx0, il);
     ggml_tensor * v = ggml_view_4d(ctx0, k, v_cur->ne[0], k->ne[1], k->ne[2], k->ne[3], k->nb[1], k->nb[2], k->nb[3], 0);
 
-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, il);
+    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, use_flash, il);
     cb(cur, "kqv_out", il);
 
     if (wo) {
@@ -2101,13 +2105,14 @@ ggml_tensor * llm_graph_context::build_attn(
         ggml_build_forward_expand(gf, mctx_cur->cpy_v(ctx0, v_cur, v_idxs, il));
     }
 
-    const auto & kq_mask = is_swa ? inp->get_kq_mask_swa() : inp->get_kq_mask();
+    const bool use_flash = use_flash_for_layer ? use_flash_for_layer(il) : cparams.flash_attn;
+    ggml_tensor * kq_mask = use_flash ? (is_swa ? inp->self_kq_mask_swa_cnv : inp->self_kq_mask_cnv) : (is_swa ? inp->self_kq_mask_swa : inp->self_kq_mask);
 
     ggml_tensor * q = q_cur;
     ggml_tensor * k = mctx_cur->get_k(ctx0, il);
     ggml_tensor * v = mctx_cur->get_v(ctx0, il);
 
-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, il);
+    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, use_flash, il);
     cb(cur, "kqv_out", il);
 
     if (wo) {
@@ -2156,13 +2161,14 @@ ggml_tensor * llm_graph_context::build_attn(
     ggml_build_forward_expand(gf, k_cur);
     ggml_build_forward_expand(gf, v_cur);
 
-    const auto & kq_mask = inp->get_kq_mask_cross();
+    const bool use_flash = use_flash_for_layer ? use_flash_for_layer(il) : cparams.flash_attn;
+    ggml_tensor * kq_mask = use_flash ? inp->cross_kq_mask_cnv : inp->cross_kq_mask;
 
     ggml_tensor * q = q_cur;
     ggml_tensor * k = k_cur;
     ggml_tensor * v = v_cur;
 
-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, il);
+    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, kq_scale, use_flash, il);
     cb(cur, "kqv_out", il);
 
     if (wo) {

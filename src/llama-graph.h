@@ -529,6 +529,9 @@ struct llm_graph_params {
     ggml_backend_sched_t sched;
     ggml_backend_t backend_cpu;
 
+    // when set, use flash attention only for layers on non-CPU devices (selective flash for partial offload)
+    std::function<bool(int)> use_flash_for_layer;
+
     const llama_adapter_cvec     * cvec;
     const llama_adapter_loras    * loras;
     const llama_memory_context_i * mctx;
@@ -615,6 +618,7 @@ struct llm_graph_params {
         return
             cparams.embeddings  == other.cparams.embeddings  &&
             cparams.causal_attn == other.cparams.causal_attn &&
+            cparams.flash_attn  == other.cparams.flash_attn  &&
             arch  == other.arch  &&
             gtype == other.gtype &&
             cvec  == other.cvec  &&
@@ -736,6 +740,9 @@ struct llm_graph_context {
     ggml_backend_sched_t sched;
 
     ggml_backend_t backend_cpu; // TODO: needed by build_attn_mha, figure out a way to remove?
+
+    // when set, use flash only for layers on non-CPU devices; when empty, fall back to cparams.flash_attn for all layers
+    std::function<bool(int)> use_flash_for_layer;
 
     const llama_adapter_cvec     * cvec;
     const llama_adapter_loras    * loras;
@@ -866,6 +873,7 @@ struct llm_graph_context {
             ggml_tensor * sinks,   // [n_head_q]
             ggml_tensor * v_mla,   // [n_embd_head_v_mla, n_embd_head_v, n_head_v]
                   float   kq_scale,
+                   bool   use_flash,
                     int   il) const;
 
     llm_graph_input_attn_no_cache * build_attn_inp_no_cache() const;

@@ -2085,21 +2085,24 @@ llm_graph_params llama_context::graph_params(
             const llama_memory_context_i * mctx,
                           llm_graph_type   gtype) const {
     return {
-        /*.arch        =*/ model.arch,
-        /*.hparams     =*/ model.hparams,
-        /*.cparams     =*/ cparams,
-        /*.ubatch      =*/ ubatch,
-        /*.gtype       =*/ gtype,
-        /*.sched       =*/ sched.get(),
-        /*.backend_cpu =*/ backend_cpu,
-        /*.cvec        =*/ &cvec,
-        /*.loras       =*/ &loras,
-        /*.mctx        =*/ mctx,
-        /*.cross       =*/ &cross,
-        /*.samplers    =*/ sampling.samplers,
-        /*.n_outputs   =*/ n_outputs,
-        /*.cb          =*/ graph_get_cb(),
-        /*.res         =*/ res,
+        /*.arch               =*/ model.arch,
+        /*.hparams            =*/ model.hparams,
+        /*.cparams            =*/ cparams,
+        /*.ubatch             =*/ ubatch,
+        /*.gtype              =*/ gtype,
+        /*.sched              =*/ sched.get(),
+        /*.backend_cpu        =*/ backend_cpu,
+        /*.use_flash_for_layer=*/ [this](int il) {
+            return cparams.flash_attn && ggml_backend_dev_type(model.dev_layer(il)) != GGML_BACKEND_DEVICE_TYPE_CPU;
+        },
+        /*.cvec               =*/ &cvec,
+        /*.loras              =*/ &loras,
+        /*.mctx               =*/ mctx,
+        /*.cross              =*/ &cross,
+        /*.samplers           =*/ sampling.samplers,
+        /*.n_outputs          =*/ n_outputs,
+        /*.cb                 =*/ graph_get_cb(),
+        /*.res                =*/ res,
     };
 }
 
